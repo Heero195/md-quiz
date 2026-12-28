@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
+  ArrowUpDown,
   CheckCircle2,
   Clock,
   Download,
@@ -28,14 +29,56 @@ function formatTimer(seconds: number): string {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
-function shuffleQuiz(questions: QuizQuestion[]): QuizQuestion[] {
-  const shuffledQs = [...questions].sort(() => Math.random() - 0.5);
-  return shuffledQs.map((q) => {
+function mulberry32(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function hashString(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function fisherYates<T>(items: T[], rand: () => number): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+function applyShuffle(
+  questions: QuizQuestion[],
+  questionSeed: number | null,
+  optionSeed: number | null
+): QuizQuestion[] {
+  const ordered =
+    questionSeed !== null
+      ? fisherYates(questions, mulberry32(questionSeed))
+      : questions;
+
+  if (optionSeed === null) {
+    return ordered;
+  }
+
+  return ordered.map((q) => {
+    const rand = mulberry32((optionSeed ^ hashString(q.id)) >>> 0);
     const indexed = q.options.map((text, idx) => ({
       text,
       isCorrect: idx === q.correctIndex,
     }));
-    const shuffledOpts = indexed.sort(() => Math.random() - 0.5);
+    const shuffledOpts = fisherYates(indexed, rand);
     return {
       ...q,
       options: shuffledOpts.map((o) => o.text),
@@ -45,15 +88,19 @@ function shuffleQuiz(questions: QuizQuestion[]): QuizQuestion[] {
 }
 
 export function QuizPlayer({ quiz, onBack, onComplete }: QuizPlayerProps) {
-  const [shuffled, setShuffled] = useState(false);
+  const [questionSeed, setQuestionSeed] = useState<number | null>(null);
+  const [optionSeed, setOptionSeed] = useState<number | null>(null);
   const [instantFeedback, setInstantFeedback] = useState(true);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<string, number>>({});
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
+  const shuffleQuestions = questionSeed !== null;
+  const shuffleOptions = optionSeed !== null;
+
   const activeQuestions = useMemo(() => {
-    return shuffled ? shuffleQuiz(quiz.questions) : quiz.questions;
-  }, [quiz.questions, shuffled]);
+    return applyShuffle(quiz.questions, questionSeed, optionSeed);
+  }, [quiz.questions, questionSeed, optionSeed]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -183,19 +230,37 @@ export function QuizPlayer({ quiz, onBack, onComplete }: QuizPlayerProps) {
           <button
             type="button"
             onClick={() => {
-              setShuffled((s) => !s);
+              setQuestionSeed((prev) => (prev === null ? Date.now() : null));
               setAnswers({});
               setCurrentIndex(0);
             }}
             className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
-              shuffled
+              shuffleQuestions
                 ? "border-neutral-950 bg-neutral-950 text-white dark:border-white dark:bg-white dark:text-black"
                 : "border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-300"
             }`}
-            title="Đảo thứ tự câu hỏi & đáp án (sẽ reset lượt làm hiện tại)"
+            title="Đảo thứ tự câu hỏi (sẽ reset lượt làm hiện tại)"
+          >
+            <ArrowUpDown className="h-3.5 w-3.5" />
+            Trộn câu hỏi
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setOptionSeed((prev) => (prev === null ? Date.now() : null));
+              setAnswers({});
+              setCurrentIndex(0);
+            }}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+              shuffleOptions
+                ? "border-neutral-950 bg-neutral-950 text-white dark:border-white dark:bg-white dark:text-black"
+                : "border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-300"
+            }`}
+            title="Đảo thứ tự đáp án A/B/C/D của từng câu (sẽ reset lượt làm hiện tại)"
           >
             <Shuffle className="h-3.5 w-3.5" />
-            Trộn đề
+            Trộn đáp án
           </button>
 
           <button

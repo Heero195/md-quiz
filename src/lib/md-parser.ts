@@ -14,9 +14,9 @@ const CHECKBOX_OPT_RE = /^[-*+]\s+\[([ xX])\]\s+(.+)$/;
 const LETTER_OPT_RE =
   /^(?:[-*+]\s+)?(\*{1,2})?([A-Fa-f])[.)]\s*(\*{1,2})?\s*(.+)$/;
 const ANSWER_LINE_RE =
-  /^(?:>\s*)?(?:\*{1,2})?(?:Đáp án|Dap an|Answer|Ans|Correct)(?:\*{1,2})?\s*[:\-]\s*(?:\*{1,2})?([A-Fa-f])(?:\*{1,2})?\.?$/i;
+  /^(?:>\s*)?(?:\*{1,2})?(?:Đáp án|Dap an|Answer|Ans|Correct)(?:\*{1,2})?\s*[:\-]\s*(?:\*{1,2})?\s*([A-Fa-f])(?:\*{1,2})?\.?(?:\s*\((.+)\))?$/i;
 const EXPLANATION_RE =
-  /^(?:>\s*)?(?:\*{1,2})?(?:Giải thích|Giai thich|Explanation|Explain|Note)(?:\*{1,2})?\s*[:\-]\s*(.+)$/i;
+  /^(?:>\s*)?(?:\*{1,2})?(?:Giải thích|Giai thich|Explanation|Explain|Note)(?:\*{1,2})?\s*[:\-]\s*(?:\*{1,2})?\s*(.+)$/i;
 
 function cleanText(text: string): string {
   return text.trim().replace(/\s+\n/g, "\n");
@@ -155,10 +155,13 @@ export function parseMarkdownQuiz(
       continue;
     }
 
-    // Check answer line (e.g. "Đáp án: B")
+    // Check answer line (e.g. "Đáp án: B" or "**Answer:** B (Reason)")
     const ansMatch = trimmed.match(ANSWER_LINE_RE);
     if (ansMatch && currentOptions.length > 0) {
       currentCorrectLetter = ansMatch[1].toUpperCase();
+      if (ansMatch[2]) {
+        currentExplanationLines.push(ansMatch[2].trim());
+      }
       capturingExplanation = false;
       continue;
     }
