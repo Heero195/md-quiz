@@ -11,6 +11,13 @@ import {
 } from "lucide-react";
 import { QuizAttempt, QuizQuestion, QuizSet } from "@/types/quiz";
 import { exportQuizToMarkdown } from "@/lib/md-parser";
+import {
+  getCorrectIndices,
+  getSelectedIndices,
+  isMultiSelectQuestion,
+  isQuestionAnswered,
+  isQuestionCorrect,
+} from "@/lib/quiz-utils";
 import { MarkdownText } from "@/components/MarkdownText";
 
 interface ResultsViewProps {
@@ -55,7 +62,7 @@ export function ResultsView({
     .map((q, idx) => ({ q, idx }))
     .filter(({ q }) => {
       const userAns = attempt.answers[q.id];
-      const isRight = userAns === q.correctIndex;
+      const isRight = isQuestionCorrect(q, userAns);
       if (filter === "wrong") return !isRight;
       if (filter === "correct") return isRight;
       return true;
@@ -160,7 +167,11 @@ export function ResultsView({
       <div className="space-y-4">
         {filtered.map(({ q, idx }) => {
           const userAns = attempt.answers[q.id];
-          const isRight = userAns === q.correctIndex;
+          const answered = isQuestionAnswered(userAns);
+          const isRight = isQuestionCorrect(q, userAns);
+          const isMulti = isMultiSelectQuestion(q);
+          const correctIndices = getCorrectIndices(q);
+          const selectedIndices = getSelectedIndices(userAns);
 
           return (
             <div
@@ -168,9 +179,16 @@ export function ResultsView({
               className="rounded-xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-950"
             >
               <div className="mb-3 flex items-center justify-between gap-2">
-                <span className="font-mono text-xs text-neutral-500">
-                  Câu {idx + 1}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-xs text-neutral-500">
+                    Câu {idx + 1}
+                  </span>
+                  {isMulti && (
+                    <span className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-amber-800 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-300">
+                      Chọn {correctIndices.length} đáp án
+                    </span>
+                  )}
+                </div>
                 {isRight ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
                     <CheckCircle2 className="h-3.5 w-3.5" />
@@ -179,7 +197,7 @@ export function ResultsView({
                 ) : (
                   <span className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700 dark:bg-red-950/50 dark:text-red-300">
                     <XCircle className="h-3.5 w-3.5" />
-                    {userAns === undefined ? "Chưa trả lời" : "Chưa đúng"}
+                    {!answered ? "Chưa trả lời" : "Chưa đúng"}
                   </span>
                 )}
               </div>
@@ -192,8 +210,8 @@ export function ResultsView({
               <div className="mt-4 space-y-2">
                 {q.options.map((opt, optIdx) => {
                   const letter = String.fromCharCode(65 + optIdx);
-                  const isCorrectOpt = optIdx === q.correctIndex;
-                  const isUserOpt = optIdx === userAns;
+                  const isCorrectOpt = correctIndices.includes(optIdx);
+                  const isUserOpt = selectedIndices.includes(optIdx);
 
                   let cls =
                     "border-neutral-200 bg-neutral-50/40 text-neutral-700 dark:border-neutral-800 dark:bg-neutral-900/30 dark:text-neutral-300";
@@ -216,7 +234,7 @@ export function ResultsView({
                       </div>
                       {isCorrectOpt && (
                         <span className="font-mono text-[10px] font-semibold uppercase text-emerald-700 dark:text-emerald-300">
-                          Đáp án đúng
+                          {isMulti && !isUserOpt ? "Bỏ sót" : "Đáp án đúng"}
                         </span>
                       )}
                       {isUserOpt && !isCorrectOpt && (

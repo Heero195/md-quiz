@@ -272,17 +272,17 @@ export function ImportView({
                 Cú pháp hỗ trợ cho chế độ &ldquo;Theo mẫu Markdown&rdquo;:
               </p>
               <pre className="mt-2 overflow-x-auto rounded bg-neutral-950 p-2.5 font-mono text-[11px] text-neutral-100">
-{`## Câu 1: Thủ đô của Việt Nam là gì?
+{`## Câu 1: Thủ đô của Việt Nam là gì? (1 đáp án)
 - [ ] TP. Hồ Chí Minh
 - [x] Hà Nội
 - [ ] Đà Nẵng
 > Giải thích: Hà Nội là thủ đô của Việt Nam.
 
-## Câu 2: 2 + 2 bằng mấy?
-A. 3
-B. 4
-C. 5
-Đáp án: B`}
+## Câu 2: Chọn các số nguyên tố (nhiều đáp án)
+- A. 2
+- B. 4
+- C. 5
+Đáp án: A, C`}
               </pre>
             </div>
           )}

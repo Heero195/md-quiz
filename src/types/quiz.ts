@@ -9,6 +9,7 @@ export interface QuizQuestion {
   question: string;
   options: string[];
   correctIndex: number;
+  correctIndices?: number[];
   explanation?: string;
 }
 
@@ -23,7 +24,7 @@ export interface QuizSet {
 
 export interface QuizAttempt {
   quizId: string;
-  answers: Record<string, number>;
+  answers: Record<string, number | number[]>;
   elapsedSeconds: number;
   completedAt: string;
   score: number;

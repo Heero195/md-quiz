@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
   ArrowUpDown,
+  Check,
   CheckCircle2,
   Clock,
   Download,
@@ -15,6 +16,13 @@ import {
 } from "lucide-react";
 import { QuizAttempt, QuizQuestion, QuizSet } from "@/types/quiz";
 import { exportQuizToMarkdown } from "@/lib/md-parser";
+import {
+  getCorrectIndices,
+  getSelectedIndices,
+  isMultiSelectQuestion,
+  isQuestionAnswered,
+  isQuestionCorrect,
+} from "@/lib/quiz-utils";
 import { MarkdownText } from "@/components/MarkdownText";
 
 interface QuizPlayerProps {
@@ -74,15 +82,20 @@ function applyShuffle(
 
   return ordered.map((q) => {
     const rand = mulberry32((optionSeed ^ hashString(q.id)) >>> 0);
+    const correctSet = new Set(getCorrectIndices(q));
     const indexed = q.options.map((text, idx) => ({
       text,
-      isCorrect: idx === q.correctIndex,
+      isCorrect: correctSet.has(idx),
     }));
     const shuffledOpts = fisherYates(indexed, rand);
+    const newCorrectIndices = shuffledOpts
+      .map((o, idx) => (o.isCorrect ? idx : -1))
+      .filter((idx) => idx !== -1);
     return {
       ...q,
       options: shuffledOpts.map((o) => o.text),
-      correctIndex: shuffledOpts.findIndex((o) => o.isCorrect),
+      correctIndex: newCorrectIndices[0] ?? 0,
+      correctIndices: newCorrectIndices,
     };
   });
 }
@@ -92,7 +105,8 @@ export function QuizPlayer({ quiz, onBack, onComplete }: QuizPlayerProps) {
   const [optionSeed, setOptionSeed] = useState<number | null>(null);
   const [instantFeedback, setInstantFeedback] = useState(true);
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [answers, setAnswers] = useState<Record<string, number>>({});
+  const [answers, setAnswers] = useState<Record<string, number | number[]>>({});
+  const [checkedIds, setCheckedIds] = useState<Record<string, boolean>>({});
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   const shuffleQuestions = questionSeed !== null;
@@ -110,20 +124,56 @@ export function QuizPlayer({ quiz, onBack, onComplete }: QuizPlayerProps) {
   }, []);
 
   const currentQuestion = activeQuestions[currentIndex];
-  const answeredCount = Object.keys(answers).length;
+  const answeredCount = activeQuestions.filter((q) =>
+    isQuestionAnswered(answers[q.id])
+  ).length;
   const total = activeQuestions.length;
   const progress = Math.round(((currentIndex + 1) / total) * 100);
 
-  const selectedOption = currentQuestion
-    ? answers[currentQuestion.id]
-    : undefined;
-  const hasAnsweredCurrent = selectedOption !== undefined;
+  const isMulti = currentQuestion
+    ? isMultiSelectQuestion(currentQuestion)
+    : false;
+  const currentCorrectIndices = currentQuestion
+    ? getCorrectIndices(currentQuestion)
+    : [];
+  const selectedIndices = currentQuestion
+    ? getSelectedIndices(answers[currentQuestion.id])
+    : [];
+  const isCurrentChecked = currentQuestion
+    ? isMulti
+      ? Boolean(checkedIds[currentQuestion.id])
+      : selectedIndices.length > 0
+    : false;
 
-  const handleSelectOption = (optIndex: number) => {
-    if (!currentQuestion) return;
-    if (instantFeedback && hasAnsweredCurrent) return;
-    setAnswers((prev) => ({ ...prev, [currentQuestion.id]: optIndex }));
-  };
+  const handleSelectOption = useCallback(
+    (optIndex: number) => {
+      if (!currentQuestion) return;
+      if (instantFeedback && isCurrentChecked) return;
+
+      if (isMulti) {
+        setAnswers((prev) => {
+          const prevSel = getSelectedIndices(prev[currentQuestion.id]);
+          const nextSel = prevSel.includes(optIndex)
+            ? prevSel.filter((i) => i !== optIndex)
+            : [...prevSel, optIndex].sort((a, b) => a - b);
+          if (nextSel.length === 0) {
+            const copy = { ...prev };
+            delete copy[currentQuestion.id];
+            return copy;
+          }
+          return { ...prev, [currentQuestion.id]: nextSel };
+        });
+      } else {
+        setAnswers((prev) => ({ ...prev, [currentQuestion.id]: optIndex }));
+      }
+    },
+    [currentQuestion, instantFeedback, isCurrentChecked, isMulti]
+  );
+
+  const handleCheckMulti = useCallback(() => {
+    if (!currentQuestion || !isMulti || selectedIndices.length === 0) return;
+    setCheckedIds((prev) => ({ ...prev, [currentQuestion.id]: true }));
+  }, [currentQuestion, isMulti, selectedIndices.length]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -137,22 +187,37 @@ export function QuizPlayer({ quiz, onBack, onComplete }: QuizPlayerProps) {
         setCurrentIndex((i) => Math.min(i + 1, total - 1));
       } else if (e.key === "ArrowLeft") {
         setCurrentIndex((i) => Math.max(i - 1, 0));
+      } else if (
+        e.key === "Enter" &&
+        instantFeedback &&
+        isMulti &&
+        !isCurrentChecked &&
+        selectedIndices.length > 0
+      ) {
+        handleCheckMulti();
       } else if (/^[1-6]$/.test(e.key)) {
         const idx = Number(e.key) - 1;
         if (currentQuestion && idx < currentQuestion.options.length) {
-          if (!(instantFeedback && answers[currentQuestion.id] !== undefined)) {
-            setAnswers((prev) => ({ ...prev, [currentQuestion.id]: idx }));
-          }
+          handleSelectOption(idx);
         }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [answers, currentQuestion, instantFeedback, total]);
+  }, [
+    currentQuestion,
+    handleCheckMulti,
+    handleSelectOption,
+    instantFeedback,
+    isCurrentChecked,
+    isMulti,
+    selectedIndices.length,
+    total,
+  ]);
 
   const handleFinish = () => {
     const score = activeQuestions.reduce((acc, q) => {
-      return acc + (answers[q.id] === q.correctIndex ? 1 : 0);
+      return acc + (isQuestionCorrect(q, answers[q.id]) ? 1 : 0);
     }, 0);
 
     onComplete(
@@ -232,6 +297,7 @@ export function QuizPlayer({ quiz, onBack, onComplete }: QuizPlayerProps) {
             onClick={() => {
               setQuestionSeed((prev) => (prev === null ? Date.now() : null));
               setAnswers({});
+              setCheckedIds({});
               setCurrentIndex(0);
             }}
             className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
@@ -250,6 +316,7 @@ export function QuizPlayer({ quiz, onBack, onComplete }: QuizPlayerProps) {
             onClick={() => {
               setOptionSeed((prev) => (prev === null ? Date.now() : null));
               setAnswers({});
+              setCheckedIds({});
               setCurrentIndex(0);
             }}
             className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
@@ -287,16 +354,18 @@ export function QuizPlayer({ quiz, onBack, onComplete }: QuizPlayerProps) {
         <div className="flex flex-wrap gap-1.5">
           {activeQuestions.map((q, idx) => {
             const ans = answers[q.id];
+            const answered = isQuestionAnswered(ans);
+            const qIsMulti = isMultiSelectQuestion(q);
+            const qIsGraded = qIsMulti ? Boolean(checkedIds[q.id]) : answered;
             const isCurrent = idx === currentIndex;
             let pillStyle =
               "border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400";
 
-            if (ans !== undefined) {
-              if (instantFeedback) {
-                pillStyle =
-                  ans === q.correctIndex
-                    ? "border-emerald-500/50 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
-                    : "border-red-500/50 bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300";
+            if (answered) {
+              if (instantFeedback && qIsGraded) {
+                pillStyle = isQuestionCorrect(q, ans)
+                  ? "border-emerald-500/50 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
+                  : "border-red-500/50 bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300";
               } else {
                 pillStyle =
                   "border-neutral-950 bg-neutral-900 text-white dark:border-neutral-200 dark:bg-neutral-200 dark:text-black";
@@ -323,12 +392,20 @@ export function QuizPlayer({ quiz, onBack, onComplete }: QuizPlayerProps) {
 
       {/* Question Card */}
       <div className="rounded-xl border border-neutral-200 bg-white p-5 shadow-sm sm:p-6 dark:border-neutral-800 dark:bg-neutral-950">
-        <div className="mb-4 flex items-center justify-between">
-          <span className="rounded-md border border-neutral-200 bg-neutral-50 px-2 py-0.5 font-mono text-xs font-medium text-neutral-700 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300">
-            Câu {currentIndex + 1} / {total}
-          </span>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="rounded-md border border-neutral-200 bg-neutral-50 px-2 py-0.5 font-mono text-xs font-medium text-neutral-700 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300">
+              Câu {currentIndex + 1} / {total}
+            </span>
+            {isMulti && (
+              <span className="rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 font-mono text-[11px] font-medium text-amber-800 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-300">
+                Chọn {currentCorrectIndices.length} đáp án
+              </span>
+            )}
+          </div>
           <span className="hidden font-mono text-[11px] text-neutral-400 sm:inline">
-            Phím tắt: 1-{currentQuestion.options.length} để chọn • ←/→ để chuyển
+            Phím tắt: 1-{currentQuestion.options.length} để chọn
+            {isMulti && instantFeedback ? " • Enter để kiểm tra" : ""} • ←/→ để chuyển
           </span>
         </div>
 
@@ -340,9 +417,9 @@ export function QuizPlayer({ quiz, onBack, onComplete }: QuizPlayerProps) {
         <div className="mt-6 space-y-2.5">
           {currentQuestion.options.map((opt, idx) => {
             const letter = String.fromCharCode(65 + idx);
-            const isSelected = selectedOption === idx;
-            const isCorrect = idx === currentQuestion.correctIndex;
-            const showResult = instantFeedback && hasAnsweredCurrent;
+            const isSelected = selectedIndices.includes(idx);
+            const isCorrect = currentCorrectIndices.includes(idx);
+            const showResult = instantFeedback && isCurrentChecked;
 
             let optionClasses =
               "border-neutral-200 bg-white hover:border-neutral-400 hover:bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-950 dark:hover:border-neutral-600 dark:hover:bg-neutral-900";
@@ -371,7 +448,9 @@ export function QuizPlayer({ quiz, onBack, onComplete }: QuizPlayerProps) {
                 className={`flex w-full items-start gap-3 rounded-xl border p-3.5 text-left transition-all ${optionClasses}`}
               >
                 <span
-                  className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border font-mono text-xs font-medium ${
+                  className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center border font-mono text-xs font-medium ${
+                    isMulti ? "rounded" : "rounded-full"
+                  } ${
                     showResult && isCorrect
                       ? "border-emerald-600 bg-emerald-600 text-white"
                       : showResult && isSelected && !isCorrect
@@ -381,13 +460,24 @@ export function QuizPlayer({ quiz, onBack, onComplete }: QuizPlayerProps) {
                           : "border-neutral-200 bg-neutral-50 text-neutral-700 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300"
                   }`}
                 >
-                  {letter}
+                  {isMulti && isSelected && !showResult ? (
+                    <Check className="h-3.5 w-3.5" />
+                  ) : (
+                    letter
+                  )}
                 </span>
                 <div className="flex-1 text-sm leading-relaxed">
                   <MarkdownText text={opt} />
                 </div>
                 {showResult && isCorrect && (
-                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <div className="mt-0.5 flex shrink-0 items-center gap-1.5">
+                    {isMulti && !isSelected && (
+                      <span className="font-mono text-[10px] font-semibold uppercase text-emerald-700 dark:text-emerald-300">
+                        Bỏ sót
+                      </span>
+                    )}
+                    <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                  </div>
                 )}
                 {showResult && isSelected && !isCorrect && (
                   <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
@@ -397,9 +487,27 @@ export function QuizPlayer({ quiz, onBack, onComplete }: QuizPlayerProps) {
           })}
         </div>
 
+        {/* Multi-select Check Button in Instant Feedback mode */}
+        {instantFeedback && isMulti && !isCurrentChecked && (
+          <div className="mt-4 flex items-center justify-between gap-3">
+            <span className="text-xs text-neutral-500 dark:text-neutral-400">
+              Đã chọn {selectedIndices.length}/{currentCorrectIndices.length} đáp án
+            </span>
+            <button
+              type="button"
+              disabled={selectedIndices.length === 0}
+              onClick={handleCheckMulti}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-neutral-950 px-3.5 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-white dark:text-black"
+            >
+              <Check className="h-3.5 w-3.5" />
+              Kiểm tra đáp án
+            </button>
+          </div>
+        )}
+
         {/* Instant Explanation */}
         {instantFeedback &&
-          hasAnsweredCurrent &&
+          isCurrentChecked &&
           currentQuestion.explanation && (
             <div className="mt-4 rounded-xl border border-neutral-200 bg-neutral-50 p-3.5 text-xs leading-relaxed text-neutral-700 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300">
               <span className="font-semibold text-neutral-950 dark:text-white">

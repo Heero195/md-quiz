@@ -1,4 +1,5 @@
 import { QuizQuestion } from "@/types/quiz";
+import { getCorrectIndices } from "@/lib/quiz-utils";
 
 interface ParseResult {
   title: string;
@@ -14,7 +15,7 @@ const CHECKBOX_OPT_RE = /^[-*+]\s+\[([ xX])\]\s+(.+)$/;
 const LETTER_OPT_RE =
   /^(?:[-*+]\s+)?(\*{1,2})?([A-Fa-f])[.)]\s*(\*{1,2})?\s*(.+)$/;
 const ANSWER_LINE_RE =
-  /^(?:>\s*)?(?:\*{1,2})?(?:Đáp án|Dap an|Answer|Ans|Correct)(?:\*{1,2})?\s*[:\-]\s*(?:\*{1,2})?\s*([A-Fa-f])(?:\*{1,2})?\.?(?:\s*\((.+)\))?$/i;
+  /^(?:>\s*)?(?:\*{1,2})?(?:Đáp án|Dap an|Answer|Ans|Correct)(?:\*{1,2})?\s*[:\-]\s*(?:\*{1,2})?\s*([A-Fa-f](?:\s*(?:,|&|\+|\/|\band\b|\bvà\b|\s)\s*[A-Fa-f])*)(?:\*{1,2})?\.?(?:\s*\((.+)\))?$/i;
 const EXPLANATION_RE =
   /^(?:>\s*)?(?:\*{1,2})?(?:Giải thích|Giai thich|Explanation|Explain|Note)(?:\*{1,2})?\s*[:\-]\s*(?:\*{1,2})?\s*(.+)$/i;
 
@@ -42,7 +43,7 @@ export function parseMarkdownQuiz(
 
   let currentQuestionLines: string[] = [];
   let currentOptions: { text: string; isCorrect: boolean; letter?: string }[] = [];
-  let currentCorrectLetter: string | null = null;
+  let currentCorrectLetters: string[] = [];
   let currentExplanationLines: string[] = [];
   let inCodeBlock = false;
   let hasStartedQuestions = false;
@@ -61,40 +62,45 @@ export function parseMarkdownQuiz(
       }
       currentQuestionLines = [];
       currentOptions = [];
-      currentCorrectLetter = null;
+      currentCorrectLetters = [];
       currentExplanationLines = [];
       capturingExplanation = false;
       return;
     }
 
-    let correctIndex = currentOptions.findIndex((o) => o.isCorrect);
-    if (correctIndex === -1 && currentCorrectLetter) {
-      const target = currentCorrectLetter.toUpperCase();
-      correctIndex = currentOptions.findIndex(
-        (o, idx) =>
-          o.letter?.toUpperCase() === target ||
-          String.fromCharCode(65 + idx) === target
-      );
+    let correctIndices = currentOptions
+      .map((o, idx) => (o.isCorrect ? idx : -1))
+      .filter((idx) => idx !== -1);
+
+    if (correctIndices.length === 0 && currentCorrectLetters.length > 0) {
+      const targetSet = new Set(currentCorrectLetters.map((l) => l.toUpperCase()));
+      correctIndices = currentOptions
+        .map((o, idx) => {
+          const letter = o.letter?.toUpperCase() || String.fromCharCode(65 + idx);
+          return targetSet.has(letter) ? idx : -1;
+        })
+        .filter((idx) => idx !== -1);
     }
 
-    if (correctIndex === -1) {
+    if (correctIndices.length === 0) {
       warnings.push(
         `Câu "${questionText.slice(0, 40)}..." chưa đánh dấu đáp án đúng (mặc định chọn đáp án A).`
       );
-      correctIndex = 0;
+      correctIndices = [0];
     }
 
     questions.push({
       id: makeId(questions.length),
       question: questionText,
       options: currentOptions.map((o) => o.text.trim()),
-      correctIndex,
+      correctIndex: correctIndices[0],
+      correctIndices,
       explanation: cleanText(currentExplanationLines.join(" ")) || undefined,
     });
 
     currentQuestionLines = [];
     currentOptions = [];
-    currentCorrectLetter = null;
+    currentCorrectLetters = [];
     currentExplanationLines = [];
     capturingExplanation = false;
   };
@@ -155,10 +161,13 @@ export function parseMarkdownQuiz(
       continue;
     }
 
-    // Check answer line (e.g. "Đáp án: B" or "**Answer:** B (Reason)")
+    // Check answer line (e.g. "Đáp án: B", "Answer: A, C", "**Answer:** A & D (Reason)")
     const ansMatch = trimmed.match(ANSWER_LINE_RE);
     if (ansMatch && currentOptions.length > 0) {
-      currentCorrectLetter = ansMatch[1].toUpperCase();
+      const cleanedLetters = ansMatch[1].replace(/\b(?:and|và)\b/gi, ",");
+      currentCorrectLetters = Array.from(
+        new Set((cleanedLetters.match(/[A-Fa-f]/g) ?? []).map((l) => l.toUpperCase()))
+      );
       if (ansMatch[2]) {
         currentExplanationLines.push(ansMatch[2].trim());
       }
@@ -384,8 +393,9 @@ export function exportQuizToMarkdown(
   questions: QuizQuestion[]
 ): string {
   const blocks = questions.map((q, idx) => {
+    const correctSet = new Set(getCorrectIndices(q));
     const options = q.options
-      .map((opt, optIdx) => `- [${optIdx === q.correctIndex ? "x" : " "}] ${opt}`)
+      .map((opt, optIdx) => `- [${correctSet.has(optIdx) ? "x" : " "}] ${opt}`)
       .join("\n");
     const explanation = q.explanation ? `\n> Giải thích: ${q.explanation}` : "";
     return `## Câu ${idx + 1}: ${q.question}\n${options}${explanation}`;
